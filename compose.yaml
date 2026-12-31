@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: why_it_moved
+      POSTGRES_PASSWORD: postgres # local only: the port is not exposed beyond this machine
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U postgres -d why_it_moved
+      interval: 2s
+      retries: 30
+volumes:
+  db:
