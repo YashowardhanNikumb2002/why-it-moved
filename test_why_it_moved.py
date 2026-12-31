@@ -1,13 +1,16 @@
-"""All odds here are made up. Needs the database: docker compose up -d --wait"""
+"""All odds, injuries and news here are made up. Needs the database: docker compose up -d --wait"""
+import contextlib
+import io
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import psycopg
 
 from why_it_moved import (
-    DEFAULT_DATABASE_URL, Quote, find_moves, home_probability,
-    load_quotes, parse_quotes, save_quotes,
+    DEFAULT_DATABASE_URL, Quote, collect_evidence, find_moves, home_probability,
+    load_quotes, parse_injuries, parse_news, parse_quotes, save_evidence, save_quotes,
 )
 
 T0 = datetime(2027, 1, 3, 12, tzinfo=timezone.utc)
@@ -33,6 +36,29 @@ def api_game(prices, commence="2027-01-03T21:00:00Z"):
     }
 
 
+def injury_feed(**changes):
+    report = {
+        "id": "test-injury", "date": "2027-01-03T11:30Z", "status": "Questionable",
+        "shortComment": "Short.", "longComment": "Long.",
+        "athlete": {
+            "displayName": "Player", "position": {"abbreviation": "QB"},
+            "links": [{"href": "https://example.com/player"}],
+        },
+    } | changes
+    return {"injuries": [{"displayName": "Home", "injuries": [report]}]}
+
+
+def news_feed(**changes):
+    return {"articles": [{
+        "id": 1, "published": "2027-01-03T11:00:00Z", "lastModified": "2027-01-03T11:30:00Z",
+        "headline": "Headline", "description": "Description",
+        "categories": [
+            {"type": "team", "description": "Home"}, {"type": "athlete", "description": "Player"},
+        ],
+        "links": {"web": {"href": "https://example.com/article"}},
+    } | changes]}
+
+
 class ParseTest(unittest.TestCase):
     def test_reads_prices_by_team_name(self):
         [quote] = parse_quotes([api_game({"Away": 3.0, "Home": 1.5})], T0)
@@ -46,6 +72,30 @@ class ParseTest(unittest.TestCase):
             api_game({"Home": 1.0, "Away": 3.0}),
         ]
         self.assertEqual(parse_quotes(games, T0), [])
+
+
+class EvidenceTest(unittest.TestCase):
+    def test_reads_injury(self):
+        [injury] = parse_injuries(injury_feed(), T0)
+        self.assertEqual(injury, (
+            "test-injury", T0 - timedelta(minutes=30), "Questionable", T0, "Home",
+            "Player", "QB", "Short.", "Long.", "https://example.com/player",
+        ))
+
+    def test_reads_article(self):
+        [article] = parse_news(news_feed(), T0)
+        self.assertEqual(article, (
+            "1", T0 - timedelta(minutes=30), T0, T0 - timedelta(hours=1),
+            "Headline", "Description", ["Home"], "https://example.com/article",
+        ))
+
+    def test_skips_only_the_bad_record(self):
+        injuries, news = injury_feed(), news_feed()
+        injuries["injuries"] += injury_feed(date=None)["injuries"]
+        news["articles"] += news_feed(links={})["articles"]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(len(parse_injuries(injuries, T0)), 1)
+            self.assertEqual(len(parse_news(news, T0)), 1)
 
 
 class MoveTest(unittest.TestCase):
@@ -91,6 +141,36 @@ class DatabaseTest(unittest.TestCase):
                 save_quotes(conn, quotes)
                 loaded = [q for q in load_quotes(conn) if q.game_id == "test-game"]
         self.assertEqual(sorted(loaded), sorted(quotes))
+
+    def test_evidence_keeps_each_version_once(self):
+        first = parse_injuries(injury_feed(), T0)
+        again = parse_injuries(injury_feed(), T1)
+        ruled_out = parse_injuries(injury_feed(status="Out"), T1)
+        with psycopg.connect(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)) as conn:
+            with conn.transaction(force_rollback=True):
+                saved = [save_evidence(conn, "injuries", r) for r in (first, again, ruled_out)]
+                rows = conn.execute(
+                    "select * from injuries where injury_id = 'test-injury' order by captured_at"
+                ).fetchall()
+                self.assertEqual(save_evidence(conn, "news", parse_news(news_feed(), T0)), 1)
+        self.assertEqual(saved, [1, 0, 1])
+        self.assertEqual(rows, first + ruled_out)  # the first sighting time is kept
+
+    def test_one_broken_feed_does_not_stop_the_other(self):
+        feeds = {"injuries": {"unexpected": 1}, "news?limit=50": news_feed(id="test-article")}
+        with psycopg.connect(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)) as conn:
+            with conn.transaction(force_rollback=True):
+                with (
+                    mock.patch("why_it_moved.fetch_espn", feeds.get),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()) as errors,
+                ):
+                    collect_evidence(conn)
+                [count] = conn.execute(
+                    "select count(*) from news where article_id = 'test-article'"
+                ).fetchone()
+        self.assertEqual(count, 1)
+        self.assertIn("could not collect injuries", errors.getvalue())
 
 
 if __name__ == "__main__":
