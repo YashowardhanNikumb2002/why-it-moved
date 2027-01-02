@@ -1,4 +1,4 @@
-"""Collect NFL moneyline odds, injuries and news, and flag sharp moves.
+"""Collect NFL moneyline odds and flag sharp moves.
 
     python why_it_moved.py collect   # save one snapshot (costs 1 API credit)
     python why_it_moved.py moves     # list the sharp moves seen so far
@@ -19,8 +19,6 @@ ODDS_URL = (
     "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/odds"
     "?regions=us&markets=h2h&oddsFormat=decimal"
 )
-# Unofficial and undocumented, so it can change or disappear without notice.
-ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
 DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@localhost:5433/why_it_moved"
 
 # Tuning knobs. These are starting guesses: revisit once there is real data.
@@ -40,31 +38,6 @@ create table if not exists quotes (
     home_price    float8      not null check (home_price > 1),
     away_price    float8      not null check (away_price > 1),
     primary key (game_id, captured_at, bookmaker)
-);
--- Evidence keeps one row per version. captured_at is when we first saw it.
-create table if not exists injuries (
-    injury_id     text        not null,
-    updated_at    timestamptz not null,
-    status        text        not null,
-    captured_at   timestamptz not null,
-    team          text        not null,
-    player        text        not null,
-    position      text        not null,
-    short_comment text        not null,
-    long_comment  text        not null,
-    url           text        not null,
-    primary key (injury_id, updated_at, status)
-);
-create table if not exists news (
-    article_id   text        not null,
-    updated_at   timestamptz not null,
-    captured_at  timestamptz not null,
-    published_at timestamptz not null,
-    headline     text        not null,
-    description  text        not null,
-    teams        text[]      not null,
-    url          text        not null,
-    primary key (article_id, updated_at)
 )
 """
 
@@ -83,34 +56,6 @@ class Quote(NamedTuple):
     away_price: float
 
 
-class Injury(NamedTuple):
-    """One version of a player's injury report. Field order matches the table."""
-
-    injury_id: str
-    updated_at: datetime
-    status: str
-    captured_at: datetime
-    team: str
-    player: str
-    position: str
-    short_comment: str
-    long_comment: str
-    url: str
-
-
-class Article(NamedTuple):
-    """One version of a news article. Field order matches the table."""
-
-    article_id: str
-    updated_at: datetime
-    captured_at: datetime
-    published_at: datetime
-    headline: str
-    description: str
-    teams: list[str]
-    url: str
-
-
 class Move(NamedTuple):
     game_id: str
     home_team: str
@@ -127,11 +72,6 @@ def fetch_odds(api_key):
     request = urllib.request.Request(ODDS_URL, headers={"x-api-key": api_key})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response), response.headers.get("x-requests-remaining")
-
-
-def fetch_espn(path):
-    with urllib.request.urlopen(f"{ESPN_URL}/{path}", timeout=30) as response:
-        return json.load(response)
 
 
 def parse_quotes(games, captured_at):
@@ -156,40 +96,6 @@ def parse_quotes(games, captured_at):
                     commence_time, home, away, prices[home], prices[away],
                 ))
     return quotes
-
-
-def parse_injuries(feed, captured_at):
-    injuries = []
-    for team in feed["injuries"]:
-        for report in team["injuries"]:
-            try:
-                athlete = report["athlete"]
-                injuries.append(Injury(
-                    str(report["id"]), datetime.fromisoformat(report["date"]),
-                    report["status"], captured_at, team["displayName"],
-                    athlete["displayName"], athlete["position"]["abbreviation"],
-                    report.get("shortComment") or "", report.get("longComment") or "",
-                    athlete["links"][0]["href"],
-                ))
-            except (KeyError, IndexError, TypeError, ValueError) as error:
-                print(f"skipped bad injury {report!r:.80}: {error!r}", file=sys.stderr)
-    return injuries
-
-
-def parse_news(feed, captured_at):
-    articles = []
-    for item in feed["articles"]:
-        try:
-            articles.append(Article(
-                str(item["id"]), datetime.fromisoformat(item["lastModified"]), captured_at,
-                datetime.fromisoformat(item["published"]),
-                item["headline"], item.get("description") or "",
-                [c["description"] for c in item["categories"] if c["type"] == "team"],
-                item["links"]["web"]["href"],
-            ))
-        except (KeyError, TypeError, ValueError) as error:
-            print(f"skipped bad article {item!r:.80}: {error!r}", file=sys.stderr)
-    return articles
 
 
 def home_probability(quote):
@@ -233,32 +139,6 @@ def save_quotes(conn, quotes):
         )
 
 
-def save_evidence(conn, table, rows):
-    """Save the versions not seen before and return how many there were."""
-    conn.execute(SCHEMA)
-    if not rows:
-        return 0
-    values = ", ".join(["%s"] * len(rows[0]))
-    with conn.cursor() as cursor:
-        cursor.executemany(f"insert into {table} values ({values}) on conflict do nothing", rows)
-        return cursor.rowcount
-
-
-def collect_evidence(conn):
-    """Save ESPN injuries and news. A broken feed must not cost us the odds."""
-    for table, path, parse in (
-        ("injuries", "injuries", parse_injuries),
-        ("news", "news?limit=50", parse_news),  # 50 is ESPN's maximum, about a day of news
-    ):
-        try:
-            rows = parse(fetch_espn(path), datetime.now(timezone.utc))
-            with conn.transaction():
-                new = save_evidence(conn, table, rows)
-            print(f"saved {new} new {table} of {len(rows)}")
-        except Exception as error:  # unofficial API: any shape change can land here
-            print(f"could not collect {table}: {error!r}", file=sys.stderr)
-
-
 def load_quotes(conn):
     # ponytail: reads every row. Filter by date once this gets slow.
     conn.execute(SCHEMA)
@@ -275,7 +155,6 @@ def main():
     # Connect before fetching, so a database problem does not waste a credit.
     with psycopg.connect(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)) as conn:
         if command == "collect":
-            collect_evidence(conn)  # commits, so an odds failure below keeps it
             try:
                 games, credits_left = fetch_odds(os.environ["ODDS_API_KEY"])
             except urllib.error.HTTPError as error:
