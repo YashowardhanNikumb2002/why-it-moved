@@ -13,21 +13,20 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-a-move-is-flagged">Rules</a> ·
-  <a href="#evidence">Evidence</a> ·
   <a href="#roadmap">Roadmap</a>
 </p>
 
 When the odds on an NFL game change sharply, something usually happened: an injury, a lineup change, the weather. **Why It Moved** aims to find that cause and cite the evidence, or say **"unexplained"** when there isn't any.
 
 > [!NOTE]
-> This project is early. Today it collects odds, injuries and news, and flags sharp moves. **It does not explain them yet.**
+> This project is early. Today it collects odds and flags sharp moves. **It does not explain them yet.**
 
 ## How it works
 
 ```mermaid
 flowchart LR
     odds["🏈 Bookmaker odds"] --> db[("Postgres")]
-    espn["🩹 Injuries and news"] --> db
+    news["📰 News and weather"] -.-> db
     db --> moves["⚡ Sharp moves"]
     moves -.-> agent["🔎 AI investigator"]
     db -.-> agent
@@ -60,7 +59,7 @@ cp .env.example .env          # then add your key
 
 ```sh
 set -a; . ./.env; set +a
-python why_it_moved.py collect   # save odds, injuries and news
+python why_it_moved.py collect   # save one snapshot of the odds
 python why_it_moved.py moves     # list sharp moves (needs at least two snapshots)
 ```
 
@@ -85,17 +84,10 @@ Some changes are noise, so these are ignored:
 
 The thresholds are starting guesses and have not been tuned on real data yet. Slow drifts across several snapshots are not flagged.
 
-## Evidence
-
-Each `collect` also saves ESPN's NFL injury reports and latest news, with ESPN's timestamp and the time it was first seen. A report is saved again only when its timestamp or status changes. If ESPN is unavailable, the odds are still saved.
-
-> [!WARNING]
-> ESPN's feeds are unofficial and could change without notice. The news feed only goes back about a day, so gaps in collecting cannot be filled later.
-
 ## Roadmap
 
 - [x] Collect NFL odds and flag sharp moves
-- [x] Save timestamped injuries and news as evidence
+- [ ] Save timestamped news headlines and weather forecasts as evidence
 - [ ] AI agent that looks for the cause and cites timestamped sources
 - [ ] Test set of known moves that scores the agent's answers
 - [ ] Deploy to AWS with Terraform
@@ -103,6 +95,6 @@ Each `collect` also saves ESPN's NFL injury reports and latest news, with ESPN's
 
 ## Data
 
-Odds come from [The Odds API](https://the-odds-api.com). Its terms do not allow republishing the raw data, so none is included here, and the tests use made-up data. Injuries and news come from ESPN and are not included either.
+Odds come from [The Odds API](https://the-odds-api.com). Its terms do not allow republishing the raw data, so none is included here, and the tests use made-up data.
 
 This project explains moves that already happened. **It does not give betting advice.**
