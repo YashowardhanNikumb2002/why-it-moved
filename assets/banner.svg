@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" role="img" aria-labelledby="t d">
+  <title id="t">Why It Moved</title>
+  <desc id="d">An example win probability line that drops sharply from 62% to 48%, with a question mark at the drop.</desc>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .line { stroke-dasharray: 1; animation: draw 2.4s ease-in-out backwards; }
+    .late { animation: show .6s ease-out 2.1s backwards; }
+    .ring { transform-origin: 890px 184px; animation: pulse 2.6s ease-out 2.7s infinite; }
+    @keyframes draw { from { stroke-dashoffset: 1; } }
+    @keyframes show { from { opacity: 0; } }
+    @keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(2.1); opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .line, .late, .ring { animation: none; } }
+  </style>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1f1c"/><stop offset="1" stop-color="#0b1117"/>
+    </linearGradient>
+    <linearGradient id="move" gradientUnits="userSpaceOnUse" x1="600" y1="0" x2="1150" y2="0">
+      <stop offset=".46" stop-color="#3ddc97"/><stop offset=".52" stop-color="#ffb000"/><stop offset=".6" stop-color="#ff5c5c"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="380" rx="20" fill="url(#bg)"/>
+  <g stroke="#fff" stroke-opacity=".07"><path d="M600 80H1150M600 150H1150M600 220H1150M600 290H1150"/></g>
+
+  <text x="60" y="178" font-size="76" font-weight="800" letter-spacing="-2" fill="#fff">Why It Moved</text>
+  <text x="62" y="226" font-size="27" fill="#a9bbb6">The odds jumped. Something happened.</text>
+  <text x="62" y="262" font-size="27" font-weight="600" fill="#ffb000">Find out what.</text>
+
+  <path class="line" pathLength="1" fill="none" stroke="url(#move)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"
+        d="M600 118 L650 110 L700 121 L750 112 L800 119 L862 113 L918 256 L970 248 L1020 259 L1075 250 L1150 255"/>
+  <g class="late">
+    <text x="600" y="88" font-size="26" font-weight="700" fill="#3ddc97">62%</text>
+    <text x="1150" y="300" font-size="26" font-weight="700" fill="#ff5c5c" text-anchor="end">48%</text>
+  </g>
+  <circle class="ring" opacity="0" cx="890" cy="184" r="27" fill="none" stroke="#ffb000" stroke-width="3"/>
+  <g class="late">
+    <circle cx="890" cy="184" r="27" fill="#ffb000"/>
+    <text x="890" y="196" font-size="34" font-weight="800" fill="#0b1117" text-anchor="middle">?</text>
+  </g>
+  <text x="1150" y="346" font-size="16" fill="#8fa19c" text-anchor="end">Example win probability</text>
+</svg>
